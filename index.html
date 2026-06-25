@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>블로커스 퍼즐</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            /* 기본 스크롤 당김 새로고침 방지 */
+            overscroll-behavior: none; 
+            background-color: #f1f5f9;
+        }
+        
+        /* 스크롤바 디자인 */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #1e293b; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+        
+        #canvas-wrapper::-webkit-scrollbar-track { background: #cbd5e1; }
+        #canvas-wrapper::-webkit-scrollbar-thumb { background: #94a3b8; }
+
+        .tile-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+            gap: 10px;
+        }
+
+        .sidebar-item {
+            background-color: #334155;
+            border-radius: 8px;
+            height: 100px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: all 0.2s ease;
+            position: relative;
+        }
+        .sidebar-item:hover { border-color: #3b82f6; background-color: #3f3f46; }
+        .sidebar-item.used { opacity: 0.3; pointer-events: none; border-color: #475569; }
+
+        /* --- 조각 보관함 축소(Compact) 모드 스타일 --- */
+        #sidebar {
+            transition: width 0.3s ease, height 0.3s ease;
+        }
+        #sidebar.compact-mode {
+            height: 180px !important; /* 모바일에서의 축소된 높이 */
+        }
+        @media (min-width: 768px) {
+            #sidebar.compact-mode {
+                width: 200px !important; /* PC/태블릿에서의 축소된 너비 */
+                height: auto !important;
+            }
+        }
+        #sidebar.compact-mode .sidebar-item { height: 50px; }
+        #sidebar.compact-mode .block-cell { width: 8px; height: 8px; }
+        #sidebar.compact-mode .tile-grid {
+            grid-template-columns: repeat(auto-fill, minmax(50px, 1fr));
+            gap: 6px;
+            padding: 8px;
+        }
+        #sidebar.compact-mode .grid-cols-3 { gap: 4px; }
+        #sidebar.compact-mode .grid-cols-3 button { padding: 4px; }
+        #sidebar.compact-mode .grid-cols-3 svg { width: 16px; height: 16px; margin-bottom: 2px; }
+        #sidebar.compact-mode .grid-cols-3 span { font-size: 10px; }
+        #sidebar.compact-mode .helper-text { display: none; } /* 축소 시 안내문구 숨김 */
+
+        /* 캔버스와 래퍼 설정 */
+        #canvas-wrapper {
+            touch-action: pan-x pan-y; /* 한 손가락 스크롤 허용 */
+            cursor: grab;
+        }
+        #canvas-wrapper:active { cursor: grabbing; }
+
+        #canvas-area {
+            transform-origin: 0 0; /* 확대/축소 기준점을 좌측 상단으로 */
+            will-change: transform;
+        }
+
+        .puzzle-piece {
+            position: absolute;
+            cursor: grab;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            touch-action: none; /* 조각 드래그 시 화면 스크롤 방지 (매우 중요) */
+            transition: left 0.12s ease-out, top 0.12s ease-out;
+        }
+        .puzzle-piece:active { cursor: grabbing; z-index: 100; }
+        .puzzle-piece.selected {
+            outline: 3px dashed #3b82f6;
+            outline-offset: 2px;
+            background: rgba(59, 130, 246, 0.1);
+            border-radius: 4px;
+            z-index: 50;
+        }
+
+        .block-row { display: flex; }
+        
+        /* 보관함 속 미니 블록 크기 */
+        .block-cell {
+            box-sizing: border-box;
+            width: 14px;
+            height: 14px;
+            border: 1px solid rgba(255,255,255,0.3);
+            transition: all 0.3s ease; /* 크기 변경 애니메이션 */
+        }
+        
+        /* 캔버스 위 실제 조각 블록 크기 */
+        .puzzle-piece .block-cell {
+            width: 35px;
+            height: 35px;
+            border: 1px solid rgba(0,0,0,0.3);
+            box-shadow: inset 0 0 8px rgba(255,255,255,0.4);
+            border-radius: 2px;
+        }
+
+        /* 캔버스 35x35px 모눈 격자 */
+        .canvas-bg {
+            background-color: #ffffff;
+            background-image:
+                linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+                linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+            background-size: 35px 35px;
+            background-position: 0 0;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col md:flex-row">
+
+    <!-- 캔버스 래퍼 (스크롤 및 확대/축소 컨테이너) -->
+    <div id="canvas-wrapper" class="flex-1 relative overflow-auto m-2 md:m-4 rounded-2xl shadow-inner border border-slate-300">
+        
+        <!-- 거대한 가상 캔버스 영역 (2000x2000) -->
+        <div id="canvas-area" class="canvas-bg absolute" style="width: 2000px; height: 2000px;">
+            <!-- 조각들이 배치되는 곳 -->
+        </div>
+
+    </div>
+
+    <!-- 사이드바 제어 영역 -->
+    <div id="sidebar" class="w-full md:w-96 bg-slate-900 text-slate-100 flex flex-col shadow-2xl z-20 h-72 md:h-auto">
+        <div class="p-4 border-b border-slate-700 bg-slate-800 flex flex-col gap-3">
+            
+            <!-- 타이틀 및 축소/확대 버튼 -->
+            <div class="flex justify-between items-center w-full">
+                <h2 class="font-bold text-lg text-white">조각 보관함</h2>
+                <button onclick="toggleSidebarSize()" class="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-700 transition" title="보관함 축소/확대">
+                    <svg id="toggle-icon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <!-- 수축(축소) 아이콘 기본 -->
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>
+                    </svg>
+                </button>
+            </div>
+            
+            <div class="grid grid-cols-3 gap-1.5">
+                <button onclick="rotateSelectedPiece()" class="bg-blue-600 hover:bg-blue-500 text-white font-medium py-2 px-1 rounded-lg transition-colors text-xs flex flex-col items-center justify-center shadow-md">
+                    <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+                    <span>회전 (R)</span>
+                </button>
+                <button onclick="flipSelectedPiece()" class="bg-amber-600 hover:bg-amber-500 text-white font-medium py-2 px-1 rounded-lg transition-colors text-xs flex flex-col items-center justify-center shadow-md">
+                    <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path></svg>
+                    <span>반전 (F)</span>
+                </button>
+                <button onclick="resetGame()" class="bg-red-600 hover:bg-red-500 text-white font-medium py-2 px-1 rounded-lg transition-colors text-xs flex flex-col items-center justify-center shadow-md">
+                    <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    <span>초기화</span>
+                </button>
+            </div>
+            
+            <div class="helper-text text-[11px] text-slate-400 text-center leading-relaxed bg-slate-950/40 p-2 rounded-md">
+                👉 조각 <b>클릭</b>하여 꺼내기 &nbsp;|&nbsp; <b>드래그</b>로 이동<br>
+                🔄 <b>더블클릭 / R</b>: 회전 &nbsp;|&nbsp; ↔️ <b>F</b>: 반전
+            </div>
+        </div>
+
+        <!-- 타일 리스트 컨테이너 -->
+        <div id="tile-list" class="flex-1 overflow-y-auto p-4 tile-grid transition-all duration-300"></div>
+    </div>
+
+    <script>
+        // --- 줌 & 스크롤 설정 (Zoom & Pan) ---
+        let zoomScale = 1.0;
+        const canvasArea = document.getElementById('canvas-area');
+        const wrapper = document.getElementById('canvas-wrapper');
+
+        // 줌 함수 (중심을 기준으로 확대/축소 유지)
+        function setZoom(newScale) {
+            newScale = Math.max(0.3, Math.min(newScale, 2.5)); // 30% ~ 250% 범위 제한
+            if (newScale === zoomScale) return;
+
+            const centerX = (wrapper.scrollLeft + wrapper.clientWidth / 2) / (2000 * zoomScale);
+            const centerY = (wrapper.scrollTop + wrapper.clientHeight / 2) / (2000 * zoomScale);
+
+            zoomScale = newScale;
+            canvasArea.style.transform = `scale(${zoomScale})`;
+
+            wrapper.scrollLeft = (centerX * 2000 * zoomScale) - wrapper.clientWidth / 2;
+            wrapper.scrollTop = (centerY * 2000 * zoomScale) - wrapper.clientHeight / 2;
+        }
+
+        function zoomIn() { setZoom(zoomScale + 0.2); }
+        function zoomOut() { setZoom(zoomScale - 0.2); }
+        function resetZoom() { setZoom(1.0); }
+
+        // 두 손가락 핀치 투 줌 (태블릿/모바일)
+        let pinchStartDist = 0;
+        let pinchStartScale = 1;
+
+        wrapper.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2) {
+                e.preventDefault();
+                const t1 = e.touches[0];
+                const t2 = e.touches[1];
+                pinchStartDist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+                pinchStartScale = zoomScale;
+            }
+        }, { passive: false });
+
+        wrapper.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 2) {
+                e.preventDefault();
+                const t1 = e.touches[0];
+                const t2 = e.touches[1];
+                const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+                const newScale = pinchStartScale * (dist / pinchStartDist);
+                setZoom(newScale);
+            }
+        }, { passive: false });
+
+        wrapper.addEventListener('wheel', (e) => {
+            if (e.ctrlKey) {
+                e.preventDefault();
+                if (e.deltaY < 0) zoomIn();
+                else zoomOut();
+            }
+        }, { passive: false });
+
+        // --- 조각 보관함 축소/확대 토글 ---
+        function toggleSidebarSize() {
+            const sidebar = document.getElementById('sidebar');
+            const icon = document.getElementById('toggle-icon');
+            sidebar.classList.toggle('compact-mode');
+            
+            if (sidebar.classList.contains('compact-mode')) {
+                // 확대(펼치기) 아이콘으로 변경
+                icon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 14v6m0 0h6m-6 0l6-6m8-8l6-6m0 0h-6m6 0v6M4 10V4m0 0h6m-6 0l6 6m8 8l6 6m0 0h-6m6 0v-6"></path>`;
+            } else {
+                // 수축(축소) 아이콘으로 변경
+                icon.innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path>`;
+            }
+        }
+
+        // --- 블로커스 타일 로직 ---
+        const rawTileData = [
+            { id: 1, name: "모노미노", color: "#ef4444", shape: [[1]] },
+            { id: 2, name: "도미노", color: "#f97316", shape: [[1, 1]] },
+            { id: 3, name: "트리오미노 I", color: "#eab308", shape: [[1, 1, 1]] },
+            { id: 4, name: "트리오미노 L", color: "#22c55e", shape: [[1, 1], [1, 0]] },
+            { id: 5, name: "테트라미노 I", color: "#3b82f6", shape: [[1, 1, 1, 1]] },
+            { id: 6, name: "테트라미노 L", color: "#a855f7", shape: [[1, 1, 1], [1, 0, 0]] },
+            { id: 7, name: "테트라미노 O", color: "#14b8a6", shape: [[1, 1], [1, 1]] },
+            { id: 8, name: "테트라미노 T", color: "#64748b", shape: [[1, 1, 1], [0, 1, 0]] },
+            { id: 9, name: "테트라미노 Z", color: "#f97316", shape: [[1, 1, 0], [0, 1, 1]] },
+            { id: 10, name: "펜토미노 I", color: "#22c55e", shape: [[1, 1, 1, 1, 1]] },
+            { id: 11, name: "펜토미노 L", color: "#0ea5e9", shape: [[1, 1, 1, 1], [1, 0, 0, 0]] },
+            { id: 12, name: "펜토미노 Y", color: "#d946ef", shape: [[1, 1, 1, 1], [0, 1, 0, 0]] },
+            { id: 13, name: "펜토미노 N", color: "#10b981", shape: [[1, 1, 1, 0], [0, 0, 1, 1]] },
+            { id: 14, name: "펜토미노 V", color: "#f59e0b", shape: [[1, 1, 1], [1, 0, 0], [1, 0, 0]] },
+            { id: 15, name: "펜토미노 T", color: "#ef4444", shape: [[1, 1, 1], [0, 1, 0], [0, 1, 0]] },
+            { id: 16, name: "펜토미노 U", color: "#94a3b8", shape: [[1, 0, 1], [1, 1, 1]] },
+            { id: 17, name: "펜토미노 Z", color: "#0d9488", shape: [[1, 1, 0], [0, 1, 0], [0, 1, 1]] },
+            { id: 18, name: "펜토미노 W", color: "#475569", shape: [[1, 0, 0], [1, 1, 0], [0, 1, 1]] },
+            { id: 19, name: "펜토미노 P", color: "#ec4899", shape: [[1, 1, 1], [1, 1, 0]] },
+            { id: 20, name: "펜토미노 F", color: "#059669", shape: [[0, 1, 1], [1, 1, 0], [0, 1, 0]] },
+            { id: 21, name: "펜토미노 X", color: "#8b5cf6", shape: [[0, 1, 0], [1, 1, 1], [0, 1, 0]] }
+        ];
+
+        function rotateMatrix(matrix) {
+            const rows = matrix.length;
+            const cols = matrix[0].length;
+            let result = [];
+            for (let i = 0; i < cols; i++) {
+                result[i] = [];
+                for (let j = 0; j < rows; j++) {
+                    result[i][j] = matrix[rows - 1 - j][i];
+                }
+            }
+            return result;
+        }
+
+        function flipMatrix(matrix) {
+            let result = [];
+            for (let i = 0; i < matrix.length; i++) {
+                result.push([...matrix[i]].reverse());
+            }
+            return result;
+        }
+
+        const tileData = rawTileData.map(tile => {
+            const rot0 = tile.shape;
+            const rot90 = rotateMatrix(rot0);
+            const rot180 = rotateMatrix(rot90);
+            const rot270 = rotateMatrix(rot180);
+
+            const flip0 = flipMatrix(rot0);
+            const flip90 = rotateMatrix(flip0);
+            const flip180 = rotateMatrix(flip90);
+            const flip270 = rotateMatrix(flip180);
+
+            return {
+                ...tile,
+                rotations: [rot0, rot90, rot180, rot270],
+                flippedRotations: [flip0, flip90, flip180, flip270]
+            };
+        });
+
+        const tileList = document.getElementById('tile-list');
+        let selectedPiece = null;
+        let usedTiles = new Set();
+        let zIndexCounter = 100;
+        const gridSize = 35;
+
+        function renderPieceBlocks(piece, shape, color) {
+            piece.innerHTML = '';
+            shape.forEach(row => {
+                const rowDiv = document.createElement('div');
+                rowDiv.className = 'block-row';
+                row.forEach(cell => {
+                    const cellDiv = document.createElement('div');
+                    cellDiv.className = 'block-cell';
+                    if (cell === 1) {
+                        cellDiv.style.backgroundColor = color;
+                    } else {
+                        cellDiv.style.borderColor = 'transparent';
+                        cellDiv.style.background = 'transparent';
+                        cellDiv.style.boxShadow = 'none';
+                    }
+                    rowDiv.appendChild(cellDiv);
+                });
+                piece.appendChild(rowDiv);
+            });
+        }
+
+        function getOccupiedCells(piece, leftPos, topPos, targetShape) {
+            const col = Math.round(leftPos / gridSize);
+            const row = Math.round(topPos / gridSize);
+            const cells = [];
+            const shape = targetShape || piece._shape;
+            
+            shape.forEach((matrixRow, r) => {
+                matrixRow.forEach((cell, c) => {
+                    if (cell === 1) cells.push(`${col + c},${row + r}`);
+                });
+            });
+            return cells;
+        }
+
+        function checkCollision(targetPiece, leftPos, topPos, targetShape) {
+            const targetCells = getOccupiedCells(targetPiece, leftPos, topPos, targetShape);
+            const allPieces = document.querySelectorAll('.puzzle-piece');
+            
+            for (let other of allPieces) {
+                if (other === targetPiece) continue;
+                const otherLeft = parseInt(other.style.left) || 0;
+                const otherTop = parseInt(other.style.top) || 0;
+                const otherCells = getOccupiedCells(other, otherLeft, otherTop);
+                
+                for (let cell of targetCells) {
+                    if (otherCells.includes(cell)) return true;
+                }
+            }
+            return false;
+        }
+
+        function initSidebar() {
+            tileList.innerHTML = '';
+            tileData.forEach(tile => {
+                const item = document.createElement('div');
+                item.className = 'sidebar-item shadow-sm';
+                item.id = `sidebar-tile-${tile.id}`;
+                item.onclick = () => spawnPiece(tile.id);
+
+                const gridContainer = document.createElement('div');
+                tile.rotations[0].forEach(row => {
+                    const rowDiv = document.createElement('div');
+                    rowDiv.className = 'block-row';
+                    row.forEach(cell => {
+                        const cellDiv = document.createElement('div');
+                        cellDiv.className = 'block-cell';
+                        if (cell === 1) cellDiv.style.backgroundColor = tile.color;
+                        else cellDiv.style.border = 'none';
+                        rowDiv.appendChild(cellDiv);
+                    });
+                    gridContainer.appendChild(rowDiv);
+                });
+
+                item.appendChild(gridContainer);
+                tileList.appendChild(item);
+            });
+        }
+
+        function spawnPiece(id) {
+            if (usedTiles.has(id)) return;
+
+            const tile = tileData.find(t => t.id === id);
+            
+            const visibleCenterX = (wrapper.scrollLeft + wrapper.clientWidth / 2) / zoomScale;
+            const visibleCenterY = (wrapper.scrollTop + wrapper.clientHeight / 2) / zoomScale;
+            
+            let startX = Math.round((visibleCenterX - 60) / gridSize) * gridSize;
+            let startY = Math.round((visibleCenterY - 60) / gridSize) * gridSize;
+            
+            let attempts = 0;
+            const dummyPiece = { _shape: tile.rotations[0] };
+            while (checkCollision(dummyPiece, startX, startY, tile.rotations[0]) && attempts < 100) {
+                startX += gridSize;
+                attempts++;
+            }
+
+            usedTiles.add(id);
+            document.getElementById(`sidebar-tile-${id}`).classList.add('used');
+
+            const piece = document.createElement('div');
+            piece.className = 'puzzle-piece';
+            piece.dataset.id = id;
+            piece.dataset.rotIndex = 0;
+            piece.dataset.isFlipped = 'false';
+            
+            piece.style.left = `${startX}px`;
+            piece.style.top = `${startY}px`;
+            zIndexCounter++;
+            piece.style.zIndex = zIndexCounter;
+
+            piece._rotations = tile.rotations;
+            piece._flippedRotations = tile.flippedRotations;
+            piece._shape = tile.rotations[0];
+            piece._color = tile.color;
+            piece._lastValidLeft = startX;
+            piece._lastValidTop = startY;
+
+            renderPieceBlocks(piece, piece._shape, piece._color);
+            canvasArea.appendChild(piece);
+            
+            selectPiece(piece);
+            makeDraggable(piece);
+
+            piece.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                selectPiece(piece);
+                rotateSelectedPiece();
+            });
+        }
+
+        function selectPiece(piece) {
+            if (selectedPiece) selectedPiece.classList.remove('selected');
+            selectedPiece = piece;
+            if (selectedPiece) {
+                selectedPiece.classList.add('selected');
+                zIndexCounter++;
+                selectedPiece.style.zIndex = zIndexCounter;
+            }
+        }
+
+        function rotateSelectedPiece() {
+            if (!selectedPiece) return;
+            const currentRotIndex = parseInt(selectedPiece.dataset.rotIndex);
+            const nextRotIndex = (currentRotIndex + 1) % 4;
+            const isFlipped = selectedPiece.dataset.isFlipped === 'true';
+            const nextShape = isFlipped ? selectedPiece._flippedRotations[nextRotIndex] : selectedPiece._rotations[nextRotIndex];
+            applyShapeChange(nextShape, () => { selectedPiece.dataset.rotIndex = nextRotIndex; });
+        }
+
+        function flipSelectedPiece() {
+            if (!selectedPiece) return;
+            const currentRotIndex = parseInt(selectedPiece.dataset.rotIndex);
+            const isFlipped = selectedPiece.dataset.isFlipped === 'true';
+            const nextFlippedState = !isFlipped;
+            const nextShape = nextFlippedState ? selectedPiece._flippedRotations[currentRotIndex] : selectedPiece._rotations[currentRotIndex];
+            applyShapeChange(nextShape, () => { selectedPiece.dataset.isFlipped = nextFlippedState.toString(); });
+        }
+
+        function applyShapeChange(nextShape, stateUpdateCallback) {
+            const oldWidth = selectedPiece._shape[0].length * gridSize;
+            const oldHeight = selectedPiece._shape.length * gridSize;
+            const currentX = parseInt(selectedPiece.style.left) || 0;
+            const currentY = parseInt(selectedPiece.style.top) || 0;
+            
+            const centerX = currentX + (oldWidth / 2);
+            const centerY = currentY + (oldHeight / 2);
+            
+            const newWidth = nextShape[0].length * gridSize;
+            const newHeight = nextShape.length * gridSize;
+            
+            let nextX = Math.round((centerX - newWidth / 2) / gridSize) * gridSize;
+            let nextY = Math.round((centerY - newHeight / 2) / gridSize) * gridSize;
+            
+            if (checkCollision(selectedPiece, nextX, nextY, nextShape)) {
+                selectedPiece.style.transform = "scale(1.05)";
+                setTimeout(() => { selectedPiece.style.transform = "scale(1)"; }, 150);
+                return;
+            }
+            
+            selectedPiece.style.transition = 'none';
+            stateUpdateCallback();
+            selectedPiece._shape = nextShape;
+            selectedPiece.style.left = `${nextX}px`;
+            selectedPiece.style.top = `${nextY}px`;
+            
+            void selectedPiece.offsetWidth; 
+            selectedPiece.style.transition = 'left 0.12s ease-out, top 0.12s ease-out';
+            selectedPiece._lastValidLeft = nextX;
+            selectedPiece._lastValidTop = nextY;
+            renderPieceBlocks(selectedPiece, selectedPiece._shape, selectedPiece._color);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'r' || e.key === 'R' || e.key === 'ㄱ') rotateSelectedPiece();
+            if (e.key === 'f' || e.key === 'F' || e.key === 'ㄹ') flipSelectedPiece();
+        });
+
+        canvasArea.addEventListener('mousedown', deselectOnCanvas);
+        canvasArea.addEventListener('touchstart', deselectOnCanvas);
+        wrapper.addEventListener('mousedown', deselectOnCanvas);
+
+        function deselectOnCanvas(e) {
+            if (e.target === canvasArea || e.target === wrapper) {
+                if (selectedPiece) selectedPiece.classList.remove('selected');
+                selectedPiece = null;
+            }
+        }
+
+        function makeDraggable(el) {
+            let isDragging = false;
+            let dragStartX, dragStartY, initialLeft, initialTop;
+
+            function startDrag(e) {
+                e.stopPropagation();
+                selectPiece(el);
+                isDragging = true;
+                
+                el._lastValidLeft = parseInt(el.style.left) || 0;
+                el._lastValidTop = parseInt(el.style.top) || 0;
+                
+                el.style.transition = 'none';
+                
+                const clientX = e.type.includes('touch') ? e.touches[0].clientX : e.clientX;
+                const clientY = e.type.includes('touch') ? e.touches[0].clientY : e.clientY;
+                
+                dragStartX = clientX;
+                dragStartY = clientY;
+                initialLeft = el._lastValidLeft;
+                initialTop = el._lastValidTop;
+                
+                document.addEventListener('mousemove', onMove, { passive: false });
+                document.addEventListener('touchmove', onMove, { passive: false });
+                document.addEventListener('mouseup', onEnd);
+                document.addEventListener('touchend', onEnd);
+                document.addEventListener('touchcancel', onEnd);
+            }
+
+            function onMove(e) {
+                if (!isDragging) return;
+                e.preventDefault();
+                
+                const clientX = e.type.includes('touch') ? e.touches[0].clientX : e.clientX;
+                const clientY = e.type.includes('touch') ? e.touches[0].clientY : e.clientY;
+                
+                const dx = (clientX - dragStartX) / zoomScale;
+                const dy = (clientY - dragStartY) / zoomScale;
+                
+                const newX = Math.round((initialLeft + dx) / gridSize) * gridSize;
+                const newY = Math.round((initialTop + dy) / gridSize) * gridSize;
+                
+                el.style.left = `${newX}px`;
+                el.style.top = `${newY}px`;
+            }
+
+            function onEnd() {
+                if (!isDragging) return;
+                isDragging = false;
+                
+                el.style.transition = 'left 0.12s ease-out, top 0.12s ease-out';
+                const finalX = parseInt(el.style.left) || 0;
+                const finalY = parseInt(el.style.top) || 0;
+
+                if (checkCollision(el, finalX, finalY)) {
+                    el.style.left = `${el._lastValidLeft}px`;
+                    el.style.top = `${el._lastValidTop}px`;
+                } else {
+                    el._lastValidLeft = finalX;
+                    el._lastValidTop = finalY;
+                }
+
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('touchmove', onMove);
+                document.removeEventListener('mouseup', onEnd);
+                document.removeEventListener('touchend', onEnd);
+                document.removeEventListener('touchcancel', onEnd);
+            }
+
+            el.addEventListener('mousedown', startDrag);
+            el.addEventListener('touchstart', startDrag, { passive: false });
+        }
+
+        function resetGame() {
+            const pieces = document.querySelectorAll('.puzzle-piece');
+            pieces.forEach(p => p.remove());
+            selectedPiece = null;
+            usedTiles.clear();
+            initSidebar();
+            
+            wrapper.scrollLeft = (2000 - wrapper.clientWidth) / 2;
+            wrapper.scrollTop = (2000 - wrapper.clientHeight) / 2;
+            resetZoom();
+        }
+
+        window.onload = () => {
+            initSidebar();
+            setTimeout(() => {
+                wrapper.scrollLeft = (2000 - wrapper.clientWidth) / 2;
+                wrapper.scrollTop = (2000 - wrapper.clientHeight) / 2;
+            }, 10);
+        };
+    </script>
+</body>
+</html>
